@@ -1,7 +1,7 @@
 <!doctype html><html lang=en><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name=color-scheme content="dark"><meta name=referrer content="no-referrer"><title>Device</title>
-<!-- Lockbox keyholder remote page (fw 1.3.3). Single file, no external scripts.
+<!-- Lockbox keyholder remote page (fw 1.3.4). Single file, no external scripts.
      Setup link from the box's keyholder page: keyholder.html#d=<device>&k=<slot>&s=<salt>&h=<mqtt host>
      The password never leaves this page: it derives the AES-256-GCM key (PBKDF2-SHA256, 30000 rounds,
      salt from the link) that seals every command. Needs HTTPS (WebCrypto) - e.g. GitHub Pages. -->
@@ -17,7 +17,7 @@ button{background:linear-gradient(180deg,var(--p),var(--h));border:0;font-weight
 .hero{text-align:center}.badge{display:inline-block;font-size:.78rem;letter-spacing:.2em;font-weight:800;padding:.32rem .85rem;border-radius:999px;background:#3a0c20;color:var(--s)}
 .on .badge{background:var(--h);color:#fff}.count{font-size:1.9rem;font-weight:700;margin:.6rem 0;font-variant-numeric:tabular-nums}
 .muted,small{color:var(--d)}.cheat{text-align:center;font-weight:800;letter-spacing:.2em;background:var(--h);color:#fff;border-radius:.9rem;padding:.6rem}
-.flash{background:#3a1020;border:1px solid var(--p);border-radius:.9rem;padding:.75rem .9rem;margin:.5rem 0;position:sticky;top:0;z-index:5}.flash.err{border-color:#ffd36a;color:#ffe9b0}.flash.ok{border-color:#7dffb0}.hide{display:none}
+.flash{background:#3a1020;border:1px solid var(--p);border-radius:.9rem;padding:.75rem .9rem;margin:.5rem 0;position:sticky;top:0;z-index:5}.flash.err{border-color:#ffd36a;color:#ffe9b0}.flash.ok{border-color:#7dffb0}.hide{display:none}.sw{display:block;margin:.2rem 0 .5rem}.link{background:none;border:1px solid #ff4da658;color:var(--s)}
 </style></head><body>
 <h1>Keyholder <em>remote</em></h1>
 <p class=muted id=idea></p>
@@ -29,17 +29,30 @@ button{background:linear-gradient(180deg,var(--p),var(--h));border:0;font-weight
   <label>Broker (wss)</label><input id=b><label>Broker user / password</label><input id=bu><input id=bp>
  </details>
  <button id=go>Connect</button>
+ <button id=jopen class=link>I have an invite code</button>
  <small>5 wrong passwords in a row lock all logins for 15 minutes and add 15 minutes to a running lock. The page sends one test command and stops if the box doesn't answer.</small>
 </div>
+<div id=joinc class="card hide"><h2>Join with an invite code</h2>
+ <label>Invite code</label><input id=jc autocomplete=off autocapitalize=characters placeholder="XXXXX-XXXXX">
+ <label>Your name</label><input id=jname maxlength=16 autocomplete=off>
+ <label>Choose a 4-digit PIN (for the box's own page at home)</label><input id=jpin type=password inputmode=numeric maxlength=4 autocomplete=off>
+ <label>Choose a remote password (10+ characters)</label><input id=jpw type=password autocomplete=new-password>
+ <label>Repeat the remote password</label><input id=jpw2 type=password autocomplete=new-password>
+ <label><input id=jrem type=checkbox checked> remember on this phone</label>
+ <details><summary class=muted>Connection</summary><label>Device</label><input id=jd></details>
+ <button id=jgo>Join</button><button id=jback class=link>Back</button>
+ <small>Your password and PIN are sealed with the invite code before they leave this phone. Each code works once.</small></div>
 <div id=msg class="flash hide" role=status aria-live=polite></div>
 <div id=main class=hide>
  <div id=cheat class="cheat hide">CHEATER</div>
  <div id=hero class="card hero"><div class=badge id=st>...</div><div class=count id=cd></div><div class=muted id=meta></div></div>
  <div id=lockc class=card><h2>Lock</h2>
-  <label>Lock for</label><br><input type=number id=la min=0 value=1> <select id=lu><option value=60>minutes</option><option value=3600 selected>hours</option><option value=86400>days</option></select>
-  <br><small>Set 0 for a hold with no timer. You can add a timer to it later.</small><br>
-  <label><input type=checkbox id=lr> hidden random time: pick between the amount above and <input type=number id=lb min=0 value=0> (same unit)</label><br>
-  <label><input type=checkbox id=lh> hide the time from the wearer</label>
+  <label class=sw><input type=checkbox id=lr> <b>Random time</b></label>
+  <div id=fxr><label>Lock for</label><br><input type=number id=la min=0 value=1> <select id=lu><option value=60>minutes</option><option value=3600 selected>hours</option><option value=86400>days</option></select>
+   <br><small>Set 0 for a hold with no timer. You can add a timer to it later.</small></div>
+  <div id=rnr class=hide><label>Somewhere between</label><br>Min <input type=number id=lmin min=1 value=1> Max <input type=number id=lb min=1 value=3> <select id=lu2><option value=60>minutes</option><option value=3600 selected>hours</option><option value=86400>days</option></select>
+   <br><small>The box picks a time in this range.</small></div>
+  <label><input type=checkbox id=lh> hide the countdown from the wearer</label>
   <button id=lock>Lock now</button><button id=arm>Lock once closed</button></div>
  <div id=armc class="card hide"><p><b>Armed: locks when the lid closes.</b> Auto-cancels after 30 minutes.</p><button id=unarm>Cancel arm</button></div>
  <div id=lockedc class="card hide"><button id=unlock>Unlock now</button>
@@ -64,14 +77,20 @@ function cfg(k,d){return hp.get(k)||LS.getItem('lb_'+k)||d}
 $('d').value=cfg('d','');$('k').value=cfg('k','');$('s').value=cfg('s','');
 const host=cfg('h','public.cloud.shiftr.io');
 $('b').value=cfg('b','wss://'+host+':443/');$('bu').value=cfg('bu',host=='public.cloud.shiftr.io'?'public':'');$('bp').value=cfg('bp',host=='public.cloud.shiftr.io'?'public':'');
+const wantJoin=hp.get('j')=='1';
 if(location.hash){['d','k','s','h'].forEach(k=>hp.get(k)&&LS.setItem('lb_'+k,hp.get(k)));history.replaceState(null,'',location.pathname)}
 function say(t,kind){const m=$('msg');m.textContent=t;m.className='flash'+(t?'':' hide')+(kind?' '+kind:'')}
 const b64=u=>btoa(String.fromCharCode(...u)), unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const hex=s=>Uint8Array.from(s.match(/../g)||[],h=>parseInt(h,16));
-let fz=false, tmd=false, key=null, ws=null, topicC, topicS, ok=false, rem=-1, waiting=null, mqttUp=false, pending=null;
+let joinReq=null, fz=false, tmd=false, key=null, ws=null, topicC, topicS, ok=false, rem=-1, waiting=null, mqttUp=false, pending=null;
 const AAD=te.encode('lockbox-kh-v1');
 async function derive(pw,salt){const base=await crypto.subtle.importKey('raw',te.encode(pw),'PBKDF2',false,['deriveBits']);
  return new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:hex(salt),iterations:30000},base,256))}
+const JAAD=te.encode('lockbox-join-v1');
+const hx=s=>[...te.encode(s)].map(b=>b.toString(16).padStart(2,'0')).join('');
+const rhex=n=>[...crypto.getRandomValues(new Uint8Array(n))].map(b=>b.toString(16).padStart(2,'0')).join('');
+async function deriveRaw(pw,saltBytes,it){const base=await crypto.subtle.importKey('raw',te.encode(pw),'PBKDF2',false,['deriveBits']);
+ return new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:saltBytes,iterations:it},base,256))}
 async function aes(raw){return crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt','decrypt'])}
 async function seal(o){const n=crypto.getRandomValues(new Uint8Array(12));
  const ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv:n,additionalData:AAD},key,te.encode(JSON.stringify(o))));
@@ -87,7 +106,8 @@ function onData(d){const a=new Uint8Array(rx.length+d.length);a.set(rx);a.set(d,
  for(;;){if(rx.length<2)return;let m=1,l=0,i=1,b;do{b=rx[i++];l+=(b&127)*m;m*=128}while(b&128&&i<rx.length);
   if(rx.length<i+l)return;const t=rx[0]>>4,q=(rx[0]>>1)&3,body=rx.slice(i,i+l);rx=rx.slice(i+l);
   if(t==2){if(body[1]){say('Broker refused the login (code '+body[1]+').','err');return}
-   mqttUp=true;say('Connected to the broker. Asking the box for its status...');ws.send(pkt(0x82,[0,1,...str(topicS),0]));setTimeout(()=>send('status',{},true),600)}
+   mqttUp=true;if(joinReq){ws.send(pkt(0x82,[0,1,...str(topicS),0]));setTimeout(sendJoin,600);continue}
+   say('Connected to the broker. Asking the box for its status...');ws.send(pkt(0x82,[0,1,...str(topicS),0]));setTimeout(()=>send('status',{},true),600)}
   if(t==3){const tl=(body[0]<<8)|body[1];let p=2+tl;if(q)p+=2;onMsg(td.decode(body.slice(p)))}}}
 function connect(){const u=$('b').value;mqttUp=false;say('Connecting to the broker...');try{ws=new WebSocket(u,'mqtt')}catch(e){say('Could not open a connection: '+e.message,'err');return}ws.binaryType='arraybuffer';
  ws.onopen=()=>{const user=$('bu').value,pass=$('bp').value;let fl=2;const pl=[...str('kh-'+Math.random().toString(16).slice(2,10))];
@@ -95,7 +115,7 @@ function connect(){const u=$('b').value;mqttUp=false;say('Connecting to the brok
   ws.send(pkt(0x10,[...str('MQTT'),4,fl,0,30,...pl]))};
  ws.onmessage=e=>onData(new Uint8Array(e.data));
  ws.onerror=()=>{say('Connection error to the broker. Retrying...','err')};
- ws.onclose=()=>{mqttUp=false;say('Disconnected from the broker; reconnecting...','err');setTimeout(connect,4000)};}
+ ws.onclose=()=>{mqttUp=false;if(!key&&!joinReq)return;say('Disconnected from the broker; reconnecting...','err');setTimeout(connect,4000)};}
 setInterval(()=>{if(ws&&ws.readyState==1)ws.send(new Uint8Array([0xC0,0]))},20000);
 async function send(cmd,x,quiet){if(!ws||ws.readyState!=1||!mqttUp){if(!quiet)say('Not connected to the broker yet. Wait for "Connected", then try again.','err');return}
  const last=+(LS.getItem('lb_ts')||0),ts=Math.max(Math.floor(Date.now()/1000),last+1);LS.setItem('lb_ts',ts);
@@ -108,7 +128,23 @@ async function send(cmd,x,quiet){if(!ws||ws.readyState!=1||!mqttUp){if(!quiet)sa
  say(cmd=='status'?'Sent a status request. Waiting for the box...':'Sent "'+cmd+'". Waiting for the box to reply...');
  waiting=setTimeout(()=>{pending=null;if(!ok)say('No answer from the box within 10 s. Either the remote password (or the salt in the setup link) is out of date, or the box is offline. Not retrying automatically: wrong tries count toward a lockout.','err');
   else say('The box did not reply to "'+cmd+'" within 10 s. It may have been ignored (box offline, or its clock differs). Check the status before trying again.','err')},10000)}
-async function onMsg(s){let j;try{j=await unseal(s)}catch(e){return}
+async function sendJoin(){if(!joinReq||!ws||ws.readyState!=1)return;const q=joinReq;
+ const n=crypto.getRandomValues(new Uint8Array(12));
+ const ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv:n,additionalData:JAAD},q.k,te.encode(JSON.stringify({cmd:'join',jn:q.jn,ts:Math.floor(Date.now()/1000),nameh:hx(q.name),pin:q.pin,pwh:hx(q.pw)}))));
+ ws.send(pkt(0x30,[...str(topicC),...te.encode(JSON.stringify({v:1,r:q.rid,n:b64(n),ct:b64(ct)}))]));
+ q.tries=(q.tries|0)+1;say('Sent your invite to the box. Waiting for it to answer...');
+ clearTimeout(waiting);waiting=setTimeout(()=>{if(!joinReq)return;if(joinReq.tries<3)sendJoin();
+  else{say('No answer from the box. Check the invite code (each code works once and expires after 24 hours) and that the box is online, then try again.','err');joinReq=null;if(ws)ws.close()}},7000)}
+async function joinReply(s){const q=joinReq;let j;try{const e=JSON.parse(s);j=JSON.parse(td.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(e.n),additionalData:JAAD},q.k,unb64(e.ct))))}catch(e){return}
+ if(j.re!==q.jn)return;clearTimeout(waiting);
+ if(!j.ok){joinReq=null;say('The box said: '+(j.error||'no')+'. Fix that and press Join again.','err');if(ws)ws.close();return}
+ say('Welcome! You are in. Setting up your remote key...','ok');
+ const raw=await deriveRaw(q.pw,hex(j.salt),30000);
+ ['d','k','s'].forEach(x=>LS.setItem('lb_'+x,x=='d'?q.d:x=='k'?String(j.slot):j.salt));$('d').value=q.d;$('k').value=j.slot;$('s').value=j.salt;
+ if(q.rem){LS.setItem('lb_key',b64(raw));LS.setItem('lb_keysalt',j.salt);$('rem').checked=true}
+ key=await aes(raw);topicC='lockbox/'+q.d+'/kh/'+j.slot+'/c';topicS='lockbox/'+q.d+'/kh/'+j.slot+'/s';
+ joinReq=null;$('joinc').classList.add('hide');say('Joined. Connecting to the box...','ok');if(ws)ws.close()}
+async function onMsg(s){if(joinReq){joinReply(s);return}let j;try{j=await unseal(s)}catch(e){return}
  const first=!ok;ok=true;
  const mine=pending&&j.re===pending;
  if(mine){clearTimeout(waiting);pending=null;
@@ -121,7 +157,7 @@ const fmt=s=>{s=Math.max(0,s|0);const d=Math.floor(s/86400),z=n=>('0'+n).slice(-
 function when(t,up,now){return t?new Date(t*1000).toLocaleString():'uptime '+up+'s'}
 function list(id,a,f){const el=$(id);el.textContent='';if(!a||!a.length){el.textContent='Nothing yet.';return}
  a.slice().reverse().forEach(x=>{const p=document.createElement('div');p.textContent=when(x[0],x[1])+' \u2014 '+f(x);el.appendChild(p)})}
-function render(j){$('login').classList.add('hide');$('main').classList.remove('hide');
+function render(j){$('login').classList.add('hide');$('joinc').classList.add('hide');$('main').classList.remove('hide');
  const L=j.state=='locked',A=!L&&!!j.armed;fz=L&&!!j.timed&&!!j.frozen;tmd=L&&!!j.timed;$('st').textContent=L?(fz?'LOCKED \u00b7 FROZEN':'LOCKED'):A?'ARMED':'OPEN';$('hero').classList.toggle('on',L);
  rem=L&&j.timed?+j.remaining_s:-1;$('cd').textContent=rem>=0?fmt(rem):(L?'no timer':'');
  $('frz').classList.toggle('hide',!tmd);$('settm').classList.toggle('hide',!(L&&!j.timed));$('chg').classList.toggle('hide',!tmd);
@@ -146,14 +182,33 @@ $('go').onclick=async()=>{try{
 if(LS.getItem('lb_key')){$('rem').checked=true}
 const dur=(a,u)=>Math.round(+$(a).value*+$(u).value);
 const rnd=()=>$('lr').checked;
-function lockArgs(){const o={dur:dur('la','lu'),hide:$('lh').checked?1:0};if(rnd())o.max=dur('lb','lu');return o}
-$('lock').onclick=()=>{const o=lockArgs();if(!o.dur&&!rnd()&&!confirm('Lock with no timer? You can add a timer later.'))return;if(rnd()){if(!o.dur||o.max<o.dur){say('For a random time, fill in both boxes (the second at least the first).');return}o.dur=Math.round(o.dur+Math.random()*(o.max-o.dur));delete o.max}send('lock',o)};
-$('arm').onclick=()=>{const o=lockArgs();if(rnd()&&(!o.dur||o.max<o.dur)){say('For a random time, fill in both boxes (the second at least the first).');return}send('arm',o)};
+$('lr').onchange=()=>{$('fxr').classList.toggle('hide',rnd());$('rnr').classList.toggle('hide',!rnd())};
+function lockArgs(){const o={dur:rnd()?dur('lmin','lu2'):dur('la','lu'),hide:$('lh').checked?1:0};if(rnd())o.max=dur('lb','lu2');return o}
+$('lock').onclick=()=>{const o=lockArgs();if(!o.dur&&!rnd()&&!confirm('Lock with no timer? You can add a timer later.'))return;if(rnd()){if(!o.dur||o.max<o.dur){say('For a random time, fill in Min and Max (Max at least Min).','err');return}o.dur=Math.round(o.dur+Math.random()*(o.max-o.dur));delete o.max}send('lock',o)};
+$('arm').onclick=()=>{const o=lockArgs();if(rnd()&&(!o.dur||o.max<o.dur)){say('For a random time, fill in Min and Max (Max at least Min).','err');return}send('arm',o)};
 $('unarm').onclick=()=>send('unarm',{});
 $('unlock').onclick=()=>{if(confirm('Unlock the box now?'))send('unlock',{})};
 $('freeze').onclick=()=>send('freeze',{on:fz?0:1});
 $('setm').onclick=()=>{const d=dur('sa','su');if(!d||d<60){say('Enter a time of at least a minute.','err');return}send('lock',{dur:d,hide:$('sh').checked?1:0})};
 $('add').onclick=()=>send('add',{dur:dur('ta','tu')});
 $('sub').onclick=()=>send('sub',{dur:dur('ta','tu')});
+function showJoin(on){$('joinc').classList.toggle('hide',!on);$('login').classList.toggle('hide',on);$('jd').value=$('d').value}
+$('jopen').onclick=()=>showJoin(true);$('jback').onclick=()=>showJoin(false);if(wantJoin)showJoin(true);
+$('jgo').onclick=async()=>{try{
+  if(!window.crypto||!crypto.subtle){say('This page must be opened over https.','err');return}
+  const code=$('jc').value.toUpperCase().replace(/[^A-Z0-9]/g,''),name=$('jname').value.trim(),pin=$('jpin').value,pw=$('jpw').value,d=$('jd').value.trim();
+  if(!d){say('Open the link you were sent (the device is missing).','err');return}
+  if(code.length!=10){say('The invite code has 10 letters and numbers (like ABCDE-FGH23).','err');return}
+  if(!name||name.length>16||/["<>&\\]/.test(name)){say('Pick a name of 1 to 16 characters (no quotes or brackets).','err');return}
+  if(!/^[0-9]{4}$/.test(pin)){say('The PIN is exactly 4 digits.','err');return}
+  if(pw.length<10||pw.length>64){say('The remote password needs 10 to 64 characters.','err');return}
+  if(pw!==$('jpw2').value){say('The two passwords do not match.','err');return}
+  say('Preparing your invite (a few seconds)...');
+  const k=await aes(await deriveRaw(code,te.encode('lockbox-join|'+d),60000));
+  $('d').value=d;LS.setItem('lb_d',d);['b','bu','bp'].forEach(x=>LS.setItem('lb_'+x,$(x).value.trim()));
+  const rid=rhex(8);joinReq={d,k,rid,jn:rhex(8),name,pin,pw,rem:$('jrem').checked};$('jpw').value=$('jpw2').value=$('jpin').value='';
+  topicC='lockbox/'+d+'/join/c';topicS='lockbox/'+d+'/join/s/'+rid;
+  if(ws&&ws.readyState==1){ws.close()}else connect()
+ }catch(e){say('Error: '+e.message,'err')}};
 $('out').onclick=()=>{Object.keys(LS).filter(k=>k.startsWith('lb_')).forEach(k=>LS.removeItem(k));location.reload()};
 </script></body></html>
