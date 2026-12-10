@@ -20,6 +20,7 @@ button{background:linear-gradient(180deg,var(--p),var(--h));border:0;font-weight
 .flash{background:#3a1020;border:1px solid var(--p);border-radius:.9rem;padding:.75rem .9rem;margin:.5rem 0}.hide{display:none}
 </style></head><body>
 <h1>Keyholder <em>remote</em></h1>
+<p class=muted id=idea></p>
 <div id=login class=card>
  <label>Remote password</label><input id=pw type=password autocomplete=current-password>
  <label><input id=rem type=checkbox> remember on this phone</label>
@@ -34,8 +35,12 @@ button{background:linear-gradient(180deg,var(--p),var(--h));border:0;font-weight
 <div id=main class=hide>
  <div id=cheat class="cheat hide">CHEATER</div>
  <div id=hero class="card hero"><div class=badge id=st>...</div><div class=count id=cd></div><div class=muted id=meta></div></div>
- <div id=lockc class=card><h2>Lock</h2><input type=number id=la min=0 value=0> <select id=lu><option value=60>minutes</option><option value=3600 selected>hours</option><option value=86400>days</option></select>
-  <br><small>0 = no timer</small><br><label><input type=checkbox id=lh> hide the time from the wearer</label><button id=lock>Lock</button></div>
+ <div id=lockc class=card><h2>Lock</h2>
+  <label class=chk><input type=radio name=mode value=fixed checked> set time</label> <label class=chk><input type=radio name=mode value=random> hidden random</label><br>
+  <input type=number id=la min=0 value=0> to <input type=number id=lb min=0 value=0> <select id=lu><option value=60>minutes</option><option value=3600 selected>hours</option><option value=86400>days</option></select>
+  <br><small>0 = no timer. For a random time, fill in both boxes.</small><br><label><input type=checkbox id=lh> hide the time from the wearer</label>
+  <button id=lock>Lock now</button><button id=arm>Lock once closed</button></div>
+ <div id=armc class="card hide"><p><b>Armed: locks when the lid closes.</b> Auto-cancels after 30 minutes.</p><button id=unarm>Cancel arm</button></div>
  <div id=lockedc class="card hide"><button id=unlock>Unlock now</button>
   <h2>Change time</h2><input type=number id=ta min=1 value=30> <select id=tu><option value=60 selected>minutes</option><option value=3600>hours</option><option value=86400>days</option></select>
   <button id=add>Add</button><button id=sub>Subtract</button></div>
@@ -45,7 +50,9 @@ button{background:linear-gradient(180deg,var(--p),var(--h));border:0;font-weight
 </div>
 <script>
 "use strict";
-const $=id=>document.getElementById(id), EV=["lid read OPEN during a lock","admitted cheating: +60 min, CHEATER","said no: told to press the lid down","lid still open after 2 min: +15 min","no answer in 5 min: counted as yes, +60 min, CHEATER","lid closed again","5 wrong PINs/passwords: lockout (+15 min if locked)","penalty not added (no timer)"];
+const IDEAS=['Maybe add a few more minutes?','Has the sissy earned release yet?','Make the sissy answer a question before you unlock.','Add 10 minutes for every whine you hear.','Make the sissy beg before unlocking.','Feeling generous? Or not \u{1F609}','Try a hidden random time and let the sissy guess.','Ask the sissy for a compliment before you decide.','Give the sissy a little chore, then think about unlocking.','Hide the countdown. Let the sissy wonder.','Add a minute for every sigh.','Ask the sissy to say please, nicely.','Feeling playful? Surprise the sissy with extra time.','Let the sissy earn a few minutes off with good behavior.','Your call, keyholder. Have fun with it!'];
+function idea(){const e=document.getElementById('idea');if(e)e.textContent=IDEAS[Math.floor(Math.random()*IDEAS.length)]}idea();setInterval(idea,9000);
+const $=id=>document.getElementById(id), EV=["lid read OPEN during a lock","admitted cheating: +60 min, CHEATER","said no: told to press the lid down","lid still open after 2 min: +15 min","no answer in 5 min: counted as yes, +60 min, CHEATER","lid closed again","5 wrong PINs/passwords: lockout (+15 min if locked)","penalty not added (no timer)","keyholder armed: locks when the lid closes","lid closed: armed lock engaged","keyholder cancelled the arm","arm cancelled: lid not closed within 30 min"];
 const te=new TextEncoder(), td=new TextDecoder();
 const hp=new URLSearchParams(location.hash.slice(1)), LS=localStorage;
 function cfg(k,d){return hp.get(k)||LS.getItem('lb_'+k)||d}
@@ -98,10 +105,10 @@ function when(t,up,now){return t?new Date(t*1000).toLocaleString():'uptime '+up+
 function list(id,a,f){const el=$(id);el.textContent='';if(!a||!a.length){el.textContent='Nothing yet.';return}
  a.slice().reverse().forEach(x=>{const p=document.createElement('div');p.textContent=when(x[0],x[1])+' \u2014 '+f(x);el.appendChild(p)})}
 function render(j){$('login').classList.add('hide');$('main').classList.remove('hide');
- const L=j.state=='locked';$('st').textContent=L?'LOCKED':'OPEN';$('hero').classList.toggle('on',L);
+ const L=j.state=='locked',A=!L&&!!j.armed;$('st').textContent=L?'LOCKED':A?'ARMED':'OPEN';$('hero').classList.toggle('on',L);
  rem=L&&j.timed?+j.remaining_s:-1;$('cd').textContent=rem>=0?fmt(rem):(L?'no timer':'');
  $('meta').textContent='lid '+j.lid+(j.hidden?' \u00b7 time hidden from the wearer':'')+' \u00b7 tamper count '+(j.tamper|0)+(j.tamper_q?' \u00b7 tamper prompt: '+j.tamper_q:'');
- $('cheat').classList.toggle('hide',!(L&&j.cheater));$('lockc').classList.toggle('hide',L);$('lockedc').classList.toggle('hide',!L);
+ $('cheat').classList.toggle('hide',!(L&&j.cheater));$('lockc').classList.toggle('hide',L||A);$('armc').classList.toggle('hide',!A);$('lockedc').classList.toggle('hide',!L);
  list('evs',j.events,x=>EV[x[2]-1]||'?');list('begs',j.begs,x=>x[2])}
 setInterval(()=>{if(rem>0){rem--;$('cd').textContent=fmt(rem)}},1000);
 setInterval(()=>{if(ok)send('status',{})},30000);
@@ -118,7 +125,11 @@ $('go').onclick=async()=>{try{
  }catch(e){say('Error: '+e.message)}};
 if(LS.getItem('lb_key')){$('rem').checked=true}
 const dur=(a,u)=>Math.round(+$(a).value*+$(u).value);
-$('lock').onclick=()=>send('lock',{dur:dur('la','lu'),hide:$('lh').checked?1:0});
+const rnd=()=>document.querySelector('input[name=mode]:checked').value=='random';
+function lockArgs(){const o={dur:dur('la','lu'),hide:$('lh').checked?1:0};if(rnd())o.max=dur('lb','lu');return o}
+$('lock').onclick=()=>{const o=lockArgs();if(rnd()){if(!o.dur||o.max<o.dur){say('For a random time, fill in both boxes (the second at least the first).');return}o.dur=Math.round(o.dur+Math.random()*(o.max-o.dur));delete o.max}send('lock',o)};
+$('arm').onclick=()=>{const o=lockArgs();if(rnd()&&(!o.dur||o.max<o.dur)){say('For a random time, fill in both boxes (the second at least the first).');return}send('arm',o)};
+$('unarm').onclick=()=>send('unarm',{});
 $('unlock').onclick=()=>{if(confirm('Unlock the box now?'))send('unlock',{})};
 $('add').onclick=()=>send('add',{dur:dur('ta','tu')});
 $('sub').onclick=()=>send('sub',{dur:dur('ta','tu')});
