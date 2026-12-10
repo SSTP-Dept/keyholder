@@ -1,7 +1,7 @@
 <!doctype html><html lang=en><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name=color-scheme content="dark"><meta name=referrer content="no-referrer"><title>Device</title>
-<!-- Lockbox keyholder remote page (fw 1.3.0). Single file, no external scripts.
+<!-- Lockbox keyholder remote page (fw 1.3.3). Single file, no external scripts.
      Setup link from the box's keyholder page: keyholder.html#d=<device>&k=<slot>&s=<salt>&h=<mqtt host>
      The password never leaves this page: it derives the AES-256-GCM key (PBKDF2-SHA256, 30000 rounds,
      salt from the link) that seals every command. Needs HTTPS (WebCrypto) - e.g. GitHub Pages. -->
@@ -36,14 +36,19 @@ button{background:linear-gradient(180deg,var(--p),var(--h));border:0;font-weight
  <div id=cheat class="cheat hide">CHEATER</div>
  <div id=hero class="card hero"><div class=badge id=st>...</div><div class=count id=cd></div><div class=muted id=meta></div></div>
  <div id=lockc class=card><h2>Lock</h2>
-  <label class=chk><input type=radio name=mode value=fixed checked> set time</label> <label class=chk><input type=radio name=mode value=random> hidden random</label><br>
-  <input type=number id=la min=0 value=0> to <input type=number id=lb min=0 value=0> <select id=lu><option value=60>minutes</option><option value=3600 selected>hours</option><option value=86400>days</option></select>
-  <br><small>0 = no timer. For a random time, fill in both boxes.</small><br><label><input type=checkbox id=lh> hide the time from the wearer</label>
+  <label>Lock for</label><br><input type=number id=la min=0 value=1> <select id=lu><option value=60>minutes</option><option value=3600 selected>hours</option><option value=86400>days</option></select>
+  <br><small>Set 0 for a hold with no timer. You can add a timer to it later.</small><br>
+  <label><input type=checkbox id=lr> hidden random time: pick between the amount above and <input type=number id=lb min=0 value=0> (same unit)</label><br>
+  <label><input type=checkbox id=lh> hide the time from the wearer</label>
   <button id=lock>Lock now</button><button id=arm>Lock once closed</button></div>
  <div id=armc class="card hide"><p><b>Armed: locks when the lid closes.</b> Auto-cancels after 30 minutes.</p><button id=unarm>Cancel arm</button></div>
  <div id=lockedc class="card hide"><button id=unlock>Unlock now</button>
-  <h2>Change time</h2><input type=number id=ta min=1 value=30> <select id=tu><option value=60 selected>minutes</option><option value=3600>hours</option><option value=86400>days</option></select>
-  <button id=add>Add</button><button id=sub>Subtract</button></div>
+  <div id=frz class=hide><button id=freeze>Freeze the countdown</button><small id=frzn></small></div>
+  <div id=settm class=hide><h2>Add a timer</h2><small>This hold has no timer. Enter a time to turn it into a timed lock.</small><br>
+   <input type=number id=sa min=1 value=1> <select id=su><option value=60>minutes</option><option value=3600 selected>hours</option><option value=86400>days</option></select><br>
+   <label><input type=checkbox id=sh> hide the time from the wearer</label><button id=setm>Set timer</button></div>
+  <div id=chg><h2>Change time</h2><input type=number id=ta min=1 value=30> <select id=tu><option value=60 selected>minutes</option><option value=3600>hours</option><option value=86400>days</option></select>
+  <button id=add>Add</button><button id=sub>Subtract</button></div></div>
  <h2>Tamper events</h2><div class=card id=evs></div>
  <h2>Begs</h2><div class=card id=begs></div>
  <button id=out>Forget this phone</button>
@@ -52,7 +57,7 @@ button{background:linear-gradient(180deg,var(--p),var(--h));border:0;font-weight
 "use strict";
 const IDEAS=['Maybe add a few more minutes?','Has the sissy earned release yet?','Make the sissy answer a question before you unlock.','Add 10 minutes for every whine you hear.','Make the sissy beg before unlocking.','Feeling generous? Or not \u{1F609}','Try a hidden random time and let the sissy guess.','Ask the sissy for a compliment before you decide.','Give the sissy a little chore, then think about unlocking.','Hide the countdown. Let the sissy wonder.','Add a minute for every sigh.','Ask the sissy to say please, nicely.','Feeling playful? Surprise the sissy with extra time.','Let the sissy earn a few minutes off with good behavior.','Your call, keyholder. Have fun with it!'];
 function idea(){const e=document.getElementById('idea');if(e)e.textContent=IDEAS[Math.floor(Math.random()*IDEAS.length)]}idea();setInterval(idea,9000);
-const $=id=>document.getElementById(id), EV=["lid read OPEN during a lock","admitted cheating: +60 min, CHEATER","said no: told to press the lid down","lid still open after 2 min: +15 min","no answer in 5 min: counted as yes, +60 min, CHEATER","lid closed again","5 wrong PINs/passwords: lockout (+15 min if locked)","penalty not added (no timer)","keyholder armed: locks when the lid closes","lid closed: armed lock engaged","keyholder cancelled the arm","arm cancelled: lid not closed within 30 min"];
+const $=id=>document.getElementById(id), EV=["lid read OPEN during a lock","admitted cheating: +60 min, CHEATER","said no: told to press the lid down","lid still open after 2 min: +15 min","no answer in 5 min: counted as yes, +60 min, CHEATER","lid closed again","5 wrong PINs/passwords: lockout (+15 min if locked)","penalty not added (no timer)","keyholder armed: locks when the lid closes","lid closed: armed lock engaged","keyholder cancelled the arm","arm cancelled: lid not closed within 30 min","keyholder froze the countdown","keyholder resumed the countdown"];
 const te=new TextEncoder(), td=new TextDecoder();
 const hp=new URLSearchParams(location.hash.slice(1)), LS=localStorage;
 function cfg(k,d){return hp.get(k)||LS.getItem('lb_'+k)||d}
@@ -63,7 +68,7 @@ if(location.hash){['d','k','s','h'].forEach(k=>hp.get(k)&&LS.setItem('lb_'+k,hp.
 function say(t,kind){const m=$('msg');m.textContent=t;m.className='flash'+(t?'':' hide')+(kind?' '+kind:'')}
 const b64=u=>btoa(String.fromCharCode(...u)), unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const hex=s=>Uint8Array.from(s.match(/../g)||[],h=>parseInt(h,16));
-let key=null, ws=null, topicC, topicS, ok=false, rem=-1, waiting=null, mqttUp=false, pending=null;
+let fz=false, tmd=false, key=null, ws=null, topicC, topicS, ok=false, rem=-1, waiting=null, mqttUp=false, pending=null;
 const AAD=te.encode('lockbox-kh-v1');
 async function derive(pw,salt){const base=await crypto.subtle.importKey('raw',te.encode(pw),'PBKDF2',false,['deriveBits']);
  return new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:hex(salt),iterations:30000},base,256))}
@@ -109,20 +114,22 @@ async function onMsg(s){let j;try{j=await unseal(s)}catch(e){return}
  if(mine){clearTimeout(waiting);pending=null;
   const m=j.msg||'';
   if(/lid first/i.test(m))say('Box: the lid is open, so it did not lock. Use "Lock once closed" and it will lock when the lid shuts.','err');
-  else say('Box replied: '+(m||'done')+'. Now '+(j.state=='locked'?'LOCKED':j.armed?'ARMED':'OPEN')+(j.lid?' (lid '+j.lid+')':'')+'.',/close the lid|refused|unknown|not /i.test(m)?'err':'ok');
- }else if(first){clearTimeout(waiting);say('Connected. The box is '+(j.state=='locked'?'LOCKED':j.armed?'ARMED':'OPEN')+'.','ok')}
+  else say('Box replied: '+(m||'done')+'. Now '+(j.state=='locked'?(j.frozen?'LOCKED, FROZEN':'LOCKED'):j.armed?'ARMED':'OPEN')+(j.lid?' (lid '+j.lid+')':'')+'.',/close the lid|refused|unknown|not /i.test(m)?'err':'ok');
+ }else if(first){clearTimeout(waiting);say('Connected. The box is '+(j.state=='locked'?(j.frozen?'LOCKED, FROZEN':'LOCKED'):j.armed?'ARMED':'OPEN')+'.','ok')}
  render(j)}
 const fmt=s=>{s=Math.max(0,s|0);const d=Math.floor(s/86400),z=n=>('0'+n).slice(-2);return (d?d+'d ':'')+z(Math.floor(s%86400/3600))+':'+z(Math.floor(s%3600/60))+':'+z(s%60)};
 function when(t,up,now){return t?new Date(t*1000).toLocaleString():'uptime '+up+'s'}
 function list(id,a,f){const el=$(id);el.textContent='';if(!a||!a.length){el.textContent='Nothing yet.';return}
  a.slice().reverse().forEach(x=>{const p=document.createElement('div');p.textContent=when(x[0],x[1])+' \u2014 '+f(x);el.appendChild(p)})}
 function render(j){$('login').classList.add('hide');$('main').classList.remove('hide');
- const L=j.state=='locked',A=!L&&!!j.armed;$('st').textContent=L?'LOCKED':A?'ARMED':'OPEN';$('hero').classList.toggle('on',L);
+ const L=j.state=='locked',A=!L&&!!j.armed;fz=L&&!!j.timed&&!!j.frozen;tmd=L&&!!j.timed;$('st').textContent=L?(fz?'LOCKED \u00b7 FROZEN':'LOCKED'):A?'ARMED':'OPEN';$('hero').classList.toggle('on',L);
  rem=L&&j.timed?+j.remaining_s:-1;$('cd').textContent=rem>=0?fmt(rem):(L?'no timer':'');
+ $('frz').classList.toggle('hide',!tmd);$('settm').classList.toggle('hide',!(L&&!j.timed));$('chg').classList.toggle('hide',!tmd);
+ $('freeze').textContent=fz?'Resume the countdown':'Freeze the countdown';$('frzn').textContent=fz?'Frozen: the clock is paused and the box stays locked.':'';
  $('meta').textContent='lid '+j.lid+(j.hidden?' \u00b7 time hidden from the wearer':'')+' \u00b7 tamper count '+(j.tamper|0)+(j.tamper_q?' \u00b7 tamper prompt: '+j.tamper_q:'');
  $('cheat').classList.toggle('hide',!(L&&j.cheater));$('lockc').classList.toggle('hide',L||A);$('armc').classList.toggle('hide',!A);$('lockedc').classList.toggle('hide',!L);
  list('evs',j.events,x=>EV[x[2]-1]||'?');list('begs',j.begs,x=>x[2])}
-setInterval(()=>{if(rem>0){rem--;$('cd').textContent=fmt(rem)}},1000);
+setInterval(()=>{if(rem>0&&!fz){rem--;$('cd').textContent=fmt(rem)}},1000);
 setInterval(()=>{if(ok)send('status',{})},30000);
 $('go').onclick=async()=>{try{
   if(!window.crypto||!crypto.subtle){say('This page must be opened over https.');return}
@@ -138,12 +145,14 @@ $('go').onclick=async()=>{try{
  }catch(e){say('Error: '+e.message)}};
 if(LS.getItem('lb_key')){$('rem').checked=true}
 const dur=(a,u)=>Math.round(+$(a).value*+$(u).value);
-const rnd=()=>document.querySelector('input[name=mode]:checked').value=='random';
+const rnd=()=>$('lr').checked;
 function lockArgs(){const o={dur:dur('la','lu'),hide:$('lh').checked?1:0};if(rnd())o.max=dur('lb','lu');return o}
-$('lock').onclick=()=>{const o=lockArgs();if(rnd()){if(!o.dur||o.max<o.dur){say('For a random time, fill in both boxes (the second at least the first).');return}o.dur=Math.round(o.dur+Math.random()*(o.max-o.dur));delete o.max}send('lock',o)};
+$('lock').onclick=()=>{const o=lockArgs();if(!o.dur&&!rnd()&&!confirm('Lock with no timer? You can add a timer later.'))return;if(rnd()){if(!o.dur||o.max<o.dur){say('For a random time, fill in both boxes (the second at least the first).');return}o.dur=Math.round(o.dur+Math.random()*(o.max-o.dur));delete o.max}send('lock',o)};
 $('arm').onclick=()=>{const o=lockArgs();if(rnd()&&(!o.dur||o.max<o.dur)){say('For a random time, fill in both boxes (the second at least the first).');return}send('arm',o)};
 $('unarm').onclick=()=>send('unarm',{});
 $('unlock').onclick=()=>{if(confirm('Unlock the box now?'))send('unlock',{})};
+$('freeze').onclick=()=>send('freeze',{on:fz?0:1});
+$('setm').onclick=()=>{const d=dur('sa','su');if(!d||d<60){say('Enter a time of at least a minute.','err');return}send('lock',{dur:d,hide:$('sh').checked?1:0})};
 $('add').onclick=()=>send('add',{dur:dur('ta','tu')});
 $('sub').onclick=()=>send('sub',{dur:dur('ta','tu')});
 $('out').onclick=()=>{Object.keys(LS).filter(k=>k.startsWith('lb_')).forEach(k=>LS.removeItem(k));location.reload()};
