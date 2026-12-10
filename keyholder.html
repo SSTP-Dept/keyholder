@@ -83,7 +83,7 @@ if(location.hash){['d','k','s','h'].forEach(k=>hp.get(k)&&LS.setItem('lb_'+k,hp.
 function say(t,kind){const m=$('msg');m.textContent=t;m.className='flash'+(t?'':' hide')+(kind?' '+kind:'')}
 const b64=u=>btoa(String.fromCharCode(...u)), unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const hex=s=>Uint8Array.from(s.match(/../g)||[],h=>parseInt(h,16));
-let topicO='',lastSeen=0,willOff=false,wasOff=false,joinReq=null, fz=false, tmd=false, key=null, ws=null, topicC, topicS, ok=false, rem=-1, waiting=null, mqttUp=false, pending=null;
+let topicO='',topicV='',viaRelay=false,lastSeen=0,willOff=false,wasOff=false,joinReq=null, fz=false, tmd=false, key=null, ws=null, topicC, topicS, ok=false, rem=-1, waiting=null, mqttUp=false, pending=null;
 const AAD=te.encode('lockbox-kh-v1');
 async function derive(pw,salt){const base=await crypto.subtle.importKey('raw',te.encode(pw),'PBKDF2',false,['deriveBits']);
  return new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:hex(salt),iterations:30000},base,256))}
@@ -108,8 +108,8 @@ function onData(d){const a=new Uint8Array(rx.length+d.length);a.set(rx);a.set(d,
   if(rx.length<i+l)return;const t=rx[0]>>4,q=(rx[0]>>1)&3,body=rx.slice(i,i+l);rx=rx.slice(i+l);
   if(t==2){if(body[1]){say('Broker refused the login (code '+body[1]+').','err');return}
    mqttUp=true;if(joinReq){ws.send(pkt(0x82,[0,1,...str(topicS),0]));setTimeout(sendJoin,600);continue}
-   say('Connected to the broker. Asking the box for its status...');ws.send(pkt(0x82,[0,1,...str(topicS),0,...str(topicO),0]));setTimeout(()=>send('status',{},true),600)}
-  if(t==3){const tl=(body[0]<<8)|body[1];let p=2+tl;if(q)p+=2;const tp=td.decode(body.slice(2,2+tl));if(tp==topicO)onOnline(td.decode(body.slice(p)).trim());else onMsg(td.decode(body.slice(p)))}}}
+   say('Connected to the broker. Asking the box for its status...');ws.send(pkt(0x82,[0,1,...str(topicS),0,...str(topicO),0,...str(topicV),0]));setTimeout(()=>send('status',{},true),600)}
+  if(t==3){const tl=(body[0]<<8)|body[1];let p=2+tl;if(q)p+=2;const tp=td.decode(body.slice(2,2+tl));if(tp==topicV){viaRelay=td.decode(body.slice(p)).trim()=='mac-relay';showVia()}else if(tp==topicO)onOnline(td.decode(body.slice(p)).trim());else onMsg(td.decode(body.slice(p)))}}}
 function connect(){const u=$('b').value;mqttUp=false;say('Connecting to the broker...');try{ws=new WebSocket(u,'mqtt')}catch(e){say('Could not open a connection: '+e.message,'err');return}ws.binaryType='arraybuffer';
  ws.onopen=()=>{const user=$('bu').value,pass=$('bp').value;let fl=2;const pl=[...str('kh-'+Math.random().toString(16).slice(2,10))];
   if(user){fl|=128;pl.push(...str(user))}if(pass){fl|=64;pl.push(...str(pass))}
@@ -144,8 +144,9 @@ async function joinReply(s){const q=joinReq;let j;try{const e=JSON.parse(s);j=JS
  const raw=await deriveRaw(q.pw,hex(j.salt),30000);
  ['d','k','s'].forEach(x=>LS.setItem('lb_'+x,x=='d'?q.d:x=='k'?String(j.slot):j.salt));$('d').value=q.d;$('k').value=j.slot;$('s').value=j.salt;
  if(q.rem){LS.setItem('lb_key',b64(raw));LS.setItem('lb_keysalt',j.salt);$('rem').checked=true}
- key=await aes(raw);topicC='lockbox/'+q.d+'/kh/'+j.slot+'/c';topicS='lockbox/'+q.d+'/kh/'+j.slot+'/s';topicO='lockbox/'+q.d+'/online';
+ key=await aes(raw);topicC='lockbox/'+q.d+'/kh/'+j.slot+'/c';topicS='lockbox/'+q.d+'/kh/'+j.slot+'/s';topicO='lockbox/'+q.d+'/online';topicV='lockbox/'+q.d+'/via';
  joinReq=null;$('joinc').classList.add('hide');say('Joined. Connecting to the box...','ok');if(ws)ws.close()}
+function showVia(){const m=$('meta');if(!m)return;let t=m.textContent.replace(/ \u00b7 via Mac relay$/,'');m.textContent=t+(viaRelay?' \u00b7 via Mac relay':'')}
 function ago(ms){const m=Math.floor(ms/60000);return m<1?'less than a minute ago':m==1?'1 min ago':m+' min ago'}
 function offline(){return willOff||(lastSeen&&Date.now()-lastSeen>75000)}
 function offBanner(){const b=$('offb');if(!lastSeen){b.classList.add('hide');return}
@@ -178,7 +179,7 @@ function render(j){$('login').classList.add('hide');$('joinc').classList.add('hi
  $('freeze').textContent=fz?'Resume the countdown':'Freeze the countdown';$('frzn').textContent=fz?'Frozen: the clock is paused and the box stays locked.':'';
  $('meta').textContent='lid '+j.lid+(j.hidden?' \u00b7 time hidden from the wearer':'')+' \u00b7 tamper count '+(j.tamper|0)+(j.tamper_q?' \u00b7 tamper prompt: '+j.tamper_q:'');
  $('cheat').classList.toggle('hide',!(L&&j.cheater));$('lockc').classList.toggle('hide',L||A);$('armc').classList.toggle('hide',!A);$('lockedc').classList.toggle('hide',!L);
- list('evs',j.events,x=>EV[x[2]-1]||'?');list('begs',j.begs,x=>x[2])}
+ list('evs',j.events,x=>EV[x[2]-1]||'?');list('begs',j.begs,x=>x[2]);showVia()}
 let cdEst=false;
 setInterval(()=>{if(rem>0&&!fz){rem--;$('cd').textContent=fmt(rem)+(offline()?' (estimated)':'')}},1000);
 setInterval(()=>{if(ok)send('status',{})},30000);
@@ -192,7 +193,7 @@ $('go').onclick=async()=>{try{
   if($('pw').value){say('Deriving key...');raw=await derive($('pw').value,s);$('pw').value=''}
   else if(saved)raw=unb64(saved);else{say('Enter your remote password.');return}
   if($('rem').checked){LS.setItem('lb_key',b64(raw));LS.setItem('lb_keysalt',s)}else{LS.removeItem('lb_key');LS.removeItem('lb_keysalt')}
-  key=await aes(raw);topicC='lockbox/'+d+'/kh/'+k+'/c';topicS='lockbox/'+d+'/kh/'+k+'/s';topicO='lockbox/'+d+'/online';say('Connecting...');connect()
+  key=await aes(raw);topicC='lockbox/'+d+'/kh/'+k+'/c';topicS='lockbox/'+d+'/kh/'+k+'/s';topicO='lockbox/'+d+'/online';topicV='lockbox/'+d+'/via';say('Connecting...');connect()
  }catch(e){say('Error: '+e.message)}};
 if(LS.getItem('lb_key')){$('rem').checked=true}
 const dur=(a,u)=>Math.round(+$(a).value*+$(u).value);
