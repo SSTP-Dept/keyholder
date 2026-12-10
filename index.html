@@ -17,7 +17,7 @@ button{background:linear-gradient(180deg,var(--p),var(--h));border:0;font-weight
 .hero{text-align:center}.badge{display:inline-block;font-size:.78rem;letter-spacing:.2em;font-weight:800;padding:.32rem .85rem;border-radius:999px;background:#3a0c20;color:var(--s)}
 .on .badge{background:var(--h);color:#fff}.count{font-size:1.9rem;font-weight:700;margin:.6rem 0;font-variant-numeric:tabular-nums}
 .muted,small{color:var(--d)}.cheat{text-align:center;font-weight:800;letter-spacing:.2em;background:var(--h);color:#fff;border-radius:.9rem;padding:.6rem}
-.flash{background:#3a1020;border:1px solid var(--p);border-radius:.9rem;padding:.75rem .9rem;margin:.5rem 0}.hide{display:none}
+.flash{background:#3a1020;border:1px solid var(--p);border-radius:.9rem;padding:.75rem .9rem;margin:.5rem 0;position:sticky;top:0;z-index:5}.flash.err{border-color:#ffd36a;color:#ffe9b0}.flash.ok{border-color:#7dffb0}.hide{display:none}
 </style></head><body>
 <h1>Keyholder <em>remote</em></h1>
 <p class=muted id=idea></p>
@@ -31,7 +31,7 @@ button{background:linear-gradient(180deg,var(--p),var(--h));border:0;font-weight
  <button id=go>Connect</button>
  <small>5 wrong passwords in a row lock all logins for 15 minutes and add 15 minutes to a running lock. The page sends one test command and stops if the box doesn't answer.</small>
 </div>
-<div id=msg class="flash hide"></div>
+<div id=msg class="flash hide" role=status aria-live=polite></div>
 <div id=main class=hide>
  <div id=cheat class="cheat hide">CHEATER</div>
  <div id=hero class="card hero"><div class=badge id=st>...</div><div class=count id=cd></div><div class=muted id=meta></div></div>
@@ -60,10 +60,10 @@ $('d').value=cfg('d','');$('k').value=cfg('k','');$('s').value=cfg('s','');
 const host=cfg('h','public.cloud.shiftr.io');
 $('b').value=cfg('b','wss://'+host+':443/');$('bu').value=cfg('bu',host=='public.cloud.shiftr.io'?'public':'');$('bp').value=cfg('bp',host=='public.cloud.shiftr.io'?'public':'');
 if(location.hash){['d','k','s','h'].forEach(k=>hp.get(k)&&LS.setItem('lb_'+k,hp.get(k)));history.replaceState(null,'',location.pathname)}
-function say(t){$('msg').textContent=t;$('msg').classList.toggle('hide',!t)}
+function say(t,kind){const m=$('msg');m.textContent=t;m.className='flash'+(t?'':' hide')+(kind?' '+kind:'')}
 const b64=u=>btoa(String.fromCharCode(...u)), unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const hex=s=>Uint8Array.from(s.match(/../g)||[],h=>parseInt(h,16));
-let key=null, ws=null, topicC, topicS, ok=false, rem=-1, waiting=null;
+let key=null, ws=null, topicC, topicS, ok=false, rem=-1, waiting=null, mqttUp=false, pending=null;
 const AAD=te.encode('lockbox-kh-v1');
 async function derive(pw,salt){const base=await crypto.subtle.importKey('raw',te.encode(pw),'PBKDF2',false,['deriveBits']);
  return new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:hex(salt),iterations:30000},base,256))}
@@ -81,25 +81,37 @@ let rx=new Uint8Array(0);
 function onData(d){const a=new Uint8Array(rx.length+d.length);a.set(rx);a.set(d,rx.length);rx=a;
  for(;;){if(rx.length<2)return;let m=1,l=0,i=1,b;do{b=rx[i++];l+=(b&127)*m;m*=128}while(b&128&&i<rx.length);
   if(rx.length<i+l)return;const t=rx[0]>>4,q=(rx[0]>>1)&3,body=rx.slice(i,i+l);rx=rx.slice(i+l);
-  if(t==2){if(body[1]){say('Broker refused the login (code '+body[1]+').');return}
-   ws.send(pkt(0x82,[0,1,...str(topicS),0]));setTimeout(()=>send('status',{}),400)}
+  if(t==2){if(body[1]){say('Broker refused the login (code '+body[1]+').','err');return}
+   mqttUp=true;say('Connected to the broker. Asking the box for its status...');ws.send(pkt(0x82,[0,1,...str(topicS),0]));setTimeout(()=>send('status',{},true),600)}
   if(t==3){const tl=(body[0]<<8)|body[1];let p=2+tl;if(q)p+=2;onMsg(td.decode(body.slice(p)))}}}
-function connect(){const u=$('b').value;ws=new WebSocket(u,'mqtt');ws.binaryType='arraybuffer';
+function connect(){const u=$('b').value;mqttUp=false;say('Connecting to the broker...');try{ws=new WebSocket(u,'mqtt')}catch(e){say('Could not open a connection: '+e.message,'err');return}ws.binaryType='arraybuffer';
  ws.onopen=()=>{const user=$('bu').value,pass=$('bp').value;let fl=2;const pl=[...str('kh-'+Math.random().toString(16).slice(2,10))];
   if(user){fl|=128;pl.push(...str(user))}if(pass){fl|=64;pl.push(...str(pass))}
   ws.send(pkt(0x10,[...str('MQTT'),4,fl,0,30,...pl]))};
  ws.onmessage=e=>onData(new Uint8Array(e.data));
- ws.onclose=()=>{say('Disconnected from the broker; reconnecting...');setTimeout(connect,4000)};}
+ ws.onerror=()=>{say('Connection error to the broker. Retrying...','err')};
+ ws.onclose=()=>{mqttUp=false;say('Disconnected from the broker; reconnecting...','err');setTimeout(connect,4000)};}
 setInterval(()=>{if(ws&&ws.readyState==1)ws.send(new Uint8Array([0xC0,0]))},20000);
-async function send(cmd,x){if(!ws||ws.readyState!=1){say('Not connected yet.');return}
+async function send(cmd,x,quiet){if(!ws||ws.readyState!=1||!mqttUp){if(!quiet)say('Not connected to the broker yet. Wait for "Connected", then try again.','err');return}
  const last=+(LS.getItem('lb_ts')||0),ts=Math.max(Math.floor(Date.now()/1000),last+1);LS.setItem('lb_ts',ts);
  const nonce=[...crypto.getRandomValues(new Uint8Array(8))].map(b=>b.toString(16).padStart(2,'0')).join('');
  const body=await seal(Object.assign({cmd,ts,nonce},x));
  ws.send(pkt(0x30,[...str(topicC),...te.encode(body)]));
- clearTimeout(waiting);waiting=setTimeout(()=>{if(!ok){say('No answer from the box. Wrong password, or the box is offline. Not retrying (wrong tries add time).');}
-  else say('The box did not answer that command. Check the status before trying again.')},12000)}
+ if(quiet&&(ok||pending))return;          // background poll never cancels a command's wait
+ clearTimeout(waiting);
+ pending=nonce;
+ say(cmd=='status'?'Sent a status request. Waiting for the box...':'Sent "'+cmd+'". Waiting for the box to reply...');
+ waiting=setTimeout(()=>{pending=null;if(!ok)say('No answer from the box within 10 s. Either the remote password (or the salt in the setup link) is out of date, or the box is offline. Not retrying automatically: wrong tries count toward a lockout.','err');
+  else say('The box did not reply to "'+cmd+'" within 10 s. It may have been ignored (box offline, or its clock differs). Check the status before trying again.','err')},10000)}
 async function onMsg(s){let j;try{j=await unseal(s)}catch(e){return}
- clearTimeout(waiting);ok=true;say(j.msg?('Box: '+j.msg):'');render(j)}
+ const first=!ok;ok=true;
+ const mine=pending&&j.re===pending;
+ if(mine){clearTimeout(waiting);pending=null;
+  const m=j.msg||'';
+  if(/lid first/i.test(m))say('Box: the lid is open, so it did not lock. Use "Lock once closed" and it will lock when the lid shuts.','err');
+  else say('Box replied: '+(m||'done')+'. Now '+(j.state=='locked'?'LOCKED':j.armed?'ARMED':'OPEN')+(j.lid?' (lid '+j.lid+')':'')+'.',/close the lid|refused|unknown|not /i.test(m)?'err':'ok');
+ }else if(first){clearTimeout(waiting);say('Connected. The box is '+(j.state=='locked'?'LOCKED':j.armed?'ARMED':'OPEN')+'.','ok')}
+ render(j)}
 const fmt=s=>{s=Math.max(0,s|0);const d=Math.floor(s/86400),z=n=>('0'+n).slice(-2);return (d?d+'d ':'')+z(Math.floor(s%86400/3600))+':'+z(Math.floor(s%3600/60))+':'+z(s%60)};
 function when(t,up,now){return t?new Date(t*1000).toLocaleString():'uptime '+up+'s'}
 function list(id,a,f){const el=$(id);el.textContent='';if(!a||!a.length){el.textContent='Nothing yet.';return}
@@ -117,10 +129,11 @@ $('go').onclick=async()=>{try{
   const d=$('d').value.trim(),k=$('k').value.trim(),s=$('s').value.trim();
   if(!d||!k||!/^[0-9a-f]{32}$/.test(s)){say('Open the setup link from the box first (device, slot and salt are missing).');return}
   ['d','k','s','b','bu','bp'].forEach(x=>LS.setItem('lb_'+x,$(x).value.trim()));
+  if(LS.getItem('lb_keysalt')&&LS.getItem('lb_keysalt')!==s){LS.removeItem('lb_key');say('The setup link has a new salt (remote password was changed). Enter the current remote password.')}
   const saved=LS.getItem('lb_key');let raw;
   if($('pw').value){say('Deriving key...');raw=await derive($('pw').value,s);$('pw').value=''}
   else if(saved)raw=unb64(saved);else{say('Enter your remote password.');return}
-  if($('rem').checked)LS.setItem('lb_key',b64(raw));
+  if($('rem').checked){LS.setItem('lb_key',b64(raw));LS.setItem('lb_keysalt',s)}else{LS.removeItem('lb_key');LS.removeItem('lb_keysalt')}
   key=await aes(raw);topicC='lockbox/'+d+'/kh/'+k+'/c';topicS='lockbox/'+d+'/kh/'+k+'/s';say('Connecting...');connect()
  }catch(e){say('Error: '+e.message)}};
 if(LS.getItem('lb_key')){$('rem').checked=true}
